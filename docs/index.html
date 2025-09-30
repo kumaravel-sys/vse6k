@@ -1,0 +1,690 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>School ShareMarket — Demat Simulator (Candles via Finnhub)</title>
+
+  <!-- Chart.js + financial plugin + date adapter -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@3.9.1/dist/chart.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chartjs-chart-financial@3.3.0/dist/chartjs-chart-financial.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chartjs-adapter-date-fns@2.0.0/dist/chartjs-adapter-date-fns.min.js"></script>
+
+  <style>
+    :root{
+      --bg:#07111b; --card:#0a1620; --accent:#08c36a; --muted:#98a5b3; --text:#e8f1f5;
+    }
+    *{box-sizing:border-box;font-family:Inter,system-ui,Segoe UI,Roboto,Arial}
+    body{margin:0;background:var(--bg);color:var(--text)}
+    .wrap{max-width:1200px;margin:16px auto;padding:12px}
+    header{display:flex;justify-content:space-between;align-items:center;gap:12px}
+    h1{font-size:20px;margin:0}
+    .muted{color:var(--muted);font-size:13px}
+    .row{display:flex;gap:12px}
+    .col{flex:1}
+    .card{background:var(--card);padding:12px;border-radius:10px;border:1px solid rgba(255,255,255,0.03)}
+    input,select,button{padding:8px;border-radius:8px;border:1px solid rgba(255,255,255,0.06);background:transparent;color:var(--text)}
+    button{cursor:pointer}
+    .center{text-align:center}
+    .hidden{display:none}
+    /* layout */
+    .app{display:grid;grid-template-columns:300px 1fr;gap:12px;margin-top:12px}
+    .sidebar{height:calc(100vh - 120px);overflow:auto}
+    .stock-item{padding:10px;border-radius:8px;margin-bottom:8px;cursor:pointer;border:1px solid rgba(255,255,255,0.02)}
+    .stock-item:hover{background:rgba(255,255,255,0.02)}
+    .selected{background:linear-gradient(90deg, rgba(8,195,106,0.06), transparent);border-color:rgba(8,195,106,0.18)}
+    .small{font-size:13px}
+    .controls{display:flex;gap:8px;align-items:center}
+    .trade-controls{display:flex;gap:8px;align-items:center;margin-top:8px}
+    table{width:100%;border-collapse:collapse;margin-top:8px}
+    th,td{padding:8px;border-bottom:1px solid rgba(255,255,255,0.03);text-align:left}
+    .btn{background:var(--accent);color:#04211a;border:none;padding:8px 10px;border-radius:8px}
+    .btn-danger{background:#ff6b6b;color:#280000}
+    .leader{display:flex;gap:8px;flex-direction:column}
+    .settings{display:flex;gap:8px;flex-direction:column;margin-top:8px}
+    @media(max-width:980px){ .app{grid-template-columns:1fr} }
+    /* canvas sizing */
+    #mainChart { width:100% !important; height:480px !important; display:block; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div>
+        <h1>School ShareMarket — Demat Simulator</h1>
+        <div class="muted">Demo: Indian market • Trading simulation • Finnhub candles</div>
+      </div>
+
+      <div class="controls">
+        <div class="muted">Background</div>
+        <input id="bgColor" type="color" value="#07111b" />
+        <div style="width:14px"></div>
+        <div id="userControls" class="muted"></div>
+      </div>
+    </header>
+
+    <!-- LOGIN / GATE -->
+    <div id="loginCard" class="card" style="margin-top:12px">
+      <div id="gateArea">
+        <div class="center">
+          <h2>Enter Site Password</h2>
+          <input id="sitePass" placeholder="Site password" />
+          <div style="margin-top:10px"><button id="siteEnter" class="btn">Enter</button></div>
+          <div class="muted small" style="margin-top:10px">Only for school students & teachers</div>
+        </div>
+      </div>
+
+      <div id="authArea" class="hidden" style="margin-top:12px">
+        <h3 class="center">Demat - Register / Login</h3>
+        <label>Email (students use any email)</label>
+        <input id="email" placeholder="student1@school.com" />
+        <label>Password</label>
+        <input id="pass" placeholder="password (min 4 chars)" />
+        <div style="margin-top:8px;display:flex;gap:8px;justify-content:center">
+          <button id="btnRegister" class="btn">Register</button>
+          <button id="btnLogin" class="btn">Login</button>
+        </div>
+        <div id="loginMsg" class="muted small center" style="margin-top:8px"></div>
+      </div>
+    </div>
+
+    <!-- APP -->
+    <div id="appArea" class="app hidden" aria-hidden="true">
+
+      <!-- SIDEBAR -->
+      <aside class="sidebar">
+        <div class="card">
+          <div style="display:flex;justify-content:space-between;align-items:center">
+            <div>
+              <div class="small muted">User</div>
+              <div id="uiName">—</div>
+            </div>
+            <div>
+              <div class="small muted">Total Wealth</div>
+              <div id="uiWealth">₹0</div>
+            </div>
+          </div>
+
+          <div style="margin-top:12px">
+            <div class="small muted">Stocks (click to open)</div>
+            <div id="stockList" style="margin-top:8px"></div>
+          </div>
+
+          <div style="margin-top:12px" class="small muted">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
+              <div>Admin</div>
+              <button id="openAdmin" class="btn">Admin</button>
+            </div>
+
+            <div class="small muted" style="margin-top:8px">Leaderboard</div>
+            <div id="leaderboard" style="margin-top:6px"></div>
+          </div>
+
+          <div style="margin-top:12px">
+            <div class="small muted">Settings</div>
+            <div class="settings">
+              <label class="small muted">Starting balance (admin)</label>
+              <input id="startingBalance" />
+              <button id="saveSettings" class="btn">Save</button>
+            </div>
+          </div>
+        </div>
+      </aside>
+
+      <!-- MAIN -->
+      <main class="main">
+        <div class="card">
+          <div style="display:flex;justify-content:space-between;align-items:center">
+            <div>
+              <div id="selName" style="font-weight:700">Select a stock</div>
+              <div id="selSym" class="small muted">---</div>
+            </div>
+            <div style="display:flex;gap:8px;align-items:center">
+              <select id="chartRange">
+                <option value="1M">1M</option>
+                <option value="3M">3M</option>
+                <option value="6M">6M</option>
+                <option value="1Y">1Y</option>
+                <option value="MAX">MAX</option>
+              </select>
+              <button id="logoutBtn" class="btn">Logout</button>
+            </div>
+          </div>
+
+          <div id="chartBox" style="margin-top:12px">
+            <!-- candlestick chart (Chart.js) -->
+            <canvas id="mainChart"></canvas>
+          </div>
+
+          <div style="display:flex;gap:12px;margin-top:12px">
+            <div class="col card">
+              <div class="small muted">Live Price</div>
+              <div id="livePrice" style="font-weight:700;font-size:20px">—</div>
+              <div id="priceChange" class="small muted">—</div>
+
+              <div style="margin-top:10px" class="small muted">Quick trade</div>
+              <div class="trade-controls">
+                <input id="qty" type="number" placeholder="Qty" style="width:100px" />
+                <button id="buyBtn" class="btn">Buy</button>
+                <button id="sellBtn" class="btn btn-danger">Sell</button>
+              </div>
+              <div id="tradeMsg" class="small muted" style="margin-top:8px"></div>
+            </div>
+
+            <div style="width:360px" class="card">
+              <div class="small muted">Company profile & fundamentals</div>
+              <div id="companyInfo" style="margin-top:8px">—</div>
+
+              <div style="margin-top:12px" class="small muted">Your portfolio</div>
+              <div id="portfolioArea" style="margin-top:8px">No holdings</div>
+
+              <div style="margin-top:12px" class="small muted">Recent transactions</div>
+              <div id="txArea" style="margin-top:8px">—</div>
+            </div>
+          </div>
+        </div>
+      </main>
+    </div>
+
+  </div>
+
+<script>
+/* ===================== CONFIG ===================== */
+const SITE_PASSWORD = "vse2k25";
+const ADMIN_EMAIL = "admin62vse.com";
+const ADMIN_PASS = "adminvse2k25";
+const FINNHUB_KEY = "d3bm7n1r01qqg7bv706gd3bm7n1r01qqg7bv7070"; // your key
+const DEFAULT_START_BALANCE = 100000;
+
+/* Default stock list: INDIAN NSE symbols (your custom names preserved) */
+const DEFAULT_STOCKS = [
+  { symbolFH: "RELIANCE.NS", tv: "NSE:RELIANCE", name: "organising department" },
+  { symbolFH: "TCS.NS",      tv: "NSE:TCS",      name: "models department" },
+  { symbolFH: "INFY.NS",     tv: "NSE:INFY",     name: "tech department" },
+  { symbolFH: "HDFCBANK.NS", tv: "NSE:HDFCBANK", name: "finance department" },
+  { symbolFH: "ICICIBANK.NS",tv: "NSE:ICICIBANK",name: "games department" },
+  { symbolFH: "SBIN.NS",     tv: "NSE:SBIN",     name: "foodstalls department" },
+  { symbolFH: "HINDUNILVR.NS",tv:"NSE:HINDUNILVR",name:"stalls department" },
+  { symbolFH: "BHARTIARTL.NS",tv:"NSE:BHARTIARTL",name:"seminar department" },
+  { symbolFH: "LT.NS",       tv: "NSE:LT",       name: "photography department" }
+];
+
+/* ============ Storage helpers ============ */
+function loadState(){
+  let s = localStorage.getItem('sm_state');
+  let parsed = s ? JSON.parse(s) : null;
+  if(!parsed){
+    parsed = {
+      startBalance: DEFAULT_START_BALANCE,
+      users: {}, // email -> {password, balance, holdings:{symbol:qty}, tx:[]}
+      stocks: DEFAULT_STOCKS
+    };
+    localStorage.setItem('sm_state', JSON.stringify(parsed));
+    return parsed;
+  }
+  // Force current Indian stock list so we don't keep old US tickers
+  parsed.stocks = DEFAULT_STOCKS;
+  if(!parsed.startBalance) parsed.startBalance = DEFAULT_START_BALANCE;
+  if(!parsed.users) parsed.users = {};
+  localStorage.setItem('sm_state', JSON.stringify(parsed));
+  return parsed;
+}
+function saveState(state){ localStorage.setItem('sm_state', JSON.stringify(state)); }
+
+let STATE = loadState();
+
+/* ---------- UI refs ---------- */
+const $ = (q)=>document.querySelector(q);
+const $$ = (q)=>Array.from(document.querySelectorAll(q));
+
+/* ---------- runtime vars ---------- */
+let currentUser = null; // {email, admin}
+let selectedStock = null;
+let mainChart = null;
+let autoRefreshInterval = null;
+
+/* ============ Gate & Auth ============ */
+document.addEventListener('DOMContentLoaded', ()=>{
+
+  $('#siteEnter').addEventListener('click', ()=>{
+    const v = $('#sitePass').value.trim();
+    if(v === SITE_PASSWORD){
+      $('#gateArea').classList.add('hidden');
+      $('#authArea').classList.remove('hidden');
+      $('#loginMsg').textContent = '';
+    } else {
+      $('#loginMsg').textContent = 'Wrong site password.';
+    }
+  });
+
+  $('#btnRegister').addEventListener('click', ()=>{
+    const email = $('#email').value.trim().toLowerCase();
+    const pass = $('#pass').value;
+    if(!email || !pass || pass.length < 4){ $('#loginMsg').textContent='Enter valid email & password (min 4 chars)'; return; }
+    const users = STATE.users;
+    if(users[email]){ $('#loginMsg').textContent='User exists — use login'; return; }
+    users[email] = { password: pass, balance: STATE.startBalance, holdings: {}, tx: [], created: Date.now() };
+    saveState(STATE);
+    $('#loginMsg').textContent = 'Registered — now login';
+  });
+
+  $('#btnLogin').addEventListener('click', ()=>{
+    const email = $('#email').value.trim().toLowerCase();
+    const pass = $('#pass').value;
+    if(email === ADMIN_EMAIL && pass === ADMIN_PASS){ // admin
+      currentUser = { email: ADMIN_EMAIL, admin:true };
+      openApp();
+      return;
+    }
+    const user = STATE.users[email];
+    if(!user){ $('#loginMsg').textContent = 'No such user — register first'; return; }
+    if(user.password !== pass){ $('#loginMsg').textContent = 'Wrong credentials'; return; }
+    currentUser = { email, admin:false };
+    openApp();
+  });
+
+  // bind logout
+  $('#logoutBtn').addEventListener('click', ()=>logout());
+
+  // trade buttons
+  $('#buyBtn').addEventListener('click', ()=>openTradeModal('buy'));
+  $('#sellBtn').addEventListener('click', ()=>openTradeModal('sell'));
+  $('#qty').value = 1;
+
+  // chart range change
+  $('#chartRange').addEventListener('change', ()=>{ if(selectedStock) drawCandles(selectedStock.symbolFH, $('#chartRange').value); });
+
+  // bg color
+  $('#bgColor').addEventListener('input', (e)=> document.body.style.background = e.target.value);
+
+});
+
+/* ============ App open/close ============ */
+function openApp(){
+  $('#authArea').classList.add('hidden');
+  $('#loginCard').classList.add('hidden');
+  $('#appArea').classList.remove('hidden');
+  $('#appArea').setAttribute('aria-hidden','false');
+  updateUserControls();
+  renderStockList();
+  renderLeaderboard();
+  if(currentUser.admin) {
+    $('#openAdmin').style.display = 'inline-block';
+    $('#openAdmin').addEventListener('click', openAdmin);
+    $('#startingBalance').value = STATE.startBalance;
+    $('#saveSettings').addEventListener('click',saveSettings);
+  } else {
+    $('#openAdmin').style.display = 'none';
+  }
+  startAutoRefresh();
+}
+
+/* logout */
+function logout(){
+  saveState(STATE);
+  currentUser = null;
+  selectedStock = null;
+  if(mainChart){ try{ mainChart.destroy(); }catch(e){} mainChart=null; }
+  $('#appArea').classList.add('hidden');
+  $('#loginCard').classList.remove('hidden');
+  $('#authArea').classList.remove('hidden');
+  stopAutoRefresh();
+  $('#email').value=''; $('#pass').value='';
+}
+
+/* update top-right user control */
+function updateUserControls(){
+  if(!currentUser) return;
+  const userArea = $('#userControls');
+  if(currentUser.admin) userArea.textContent = 'Admin';
+  else{
+    const u = STATE.users[currentUser.email];
+    const wealth = computeWealth(u);
+    userArea.innerHTML = `${currentUser.email} • ₹${formatNumber(wealth)}`;
+    $('#uiName').textContent = currentUser.email;
+    $('#uiWealth').textContent = '₹' + formatNumber(wealth);
+  }
+}
+
+/* ============ Render stock list ============ */
+function renderStockList(){
+  const list = $('#stockList'); list.innerHTML = '';
+  STATE.stocks.forEach(s=>{
+    const el = document.createElement('div');
+    el.className = 'stock-item';
+    el.dataset.sym = s.symbolFH;
+    el.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center">
+      <div><strong>${s.name}</strong><div class="small muted">${s.symbolFH}</div></div>
+      <div class="small muted" data-price>—</div>
+    </div>`;
+    el.addEventListener('click', ()=>selectStock(s.symbolFH));
+    list.appendChild(el);
+    // initial small price (no await blocking)
+    fetchQuote(s.symbolFH).then(q=>{
+      const p = q && q.c ? '₹'+q.c.toFixed(2):'—';
+      el.querySelector('[data-price]').textContent = p;
+    }).catch(()=>{ el.querySelector('[data-price]').textContent = '—'; });
+  });
+}
+
+/* select a stock */
+async function selectStock(symbolFH){
+  selectedStock = STATE.stocks.find(s => s.symbolFH === symbolFH);
+  // highlight
+  $$('.stock-item').forEach(it=> it.classList.toggle('selected', it.dataset.sym === symbolFH));
+  $('#selName').textContent = selectedStock.name;
+  $('#selSym').textContent = selectedStock.symbolFH;
+  // draw candles (use chartRange)
+  drawCandles(selectedStock.symbolFH, $('#chartRange').value);
+  // load live quote
+  const q = await fetchQuote(selectedStock.symbolFH);
+  if(q && q.c!==undefined){
+    $('#livePrice').textContent = '₹' + q.c.toFixed(2);
+    $('#priceChange').textContent = `${q.d>=0? '▲':'▼'} ${q.d.toFixed(2)} (${q.dp.toFixed(2)}%)`;
+    $('#priceChange').style.color = q.d>=0 ? '#3ee27a' : '#ff7b7b';
+  } else {
+    $('#livePrice').textContent = '—'; $('#priceChange').textContent='—';
+  }
+  // fundamentals
+  loadFundamentals(selectedStock.symbolFH);
+  // portfolio & tx
+  renderPortfolio();
+  renderTx();
+}
+
+/* draw candles using Finnhub candle endpoint + Chart.js financial */
+async function drawCandles(symbolFH, range){
+  // symbolFH like "RELIANCE.NS"
+  $('#mainChart').style.display = 'block';
+  const now = Math.floor(Date.now()/1000);
+  let days = 365;
+  if(range === '1M') days = 30;
+  else if(range === '3M') days = 90;
+  else if(range === '6M') days = 180;
+  else if(range === '1Y') days = 365;
+  else if(range === 'MAX') days = 365 * 5; // 5 years
+  const from = now - days * 24 * 3600;
+  // fetch candles
+  try{
+    const url = `https://finnhub.io/api/v1/stock/candle?symbol=${encodeURIComponent(symbolFH)}&resolution=D&from=${from}&to=${now}&token=${FINNHUB_KEY}`;
+    const res = await fetch(url);
+    const data = await res.json();
+    if(!data || data.s !== 'ok' || !data.t || data.t.length === 0){
+      // no data
+      if(mainChart){ mainChart.destroy(); mainChart = null; }
+      const ctx = document.getElementById('mainChart').getContext('2d');
+      ctx.clearRect(0,0,ctx.canvas.width, ctx.canvas.height);
+      ctx.font = "16px Arial"; ctx.fillStyle = "#bbb";
+      ctx.fillText("No candle data available for this range.", 10, 30);
+      return;
+    }
+    // build candlestick data
+    const candles = data.t.map((ts, i)=>({
+      x: new Date(ts * 1000),
+      o: data.o[i],
+      h: data.h[i],
+      l: data.l[i],
+      c: data.c[i]
+    }));
+    // create chart
+    const ctx = document.getElementById('mainChart').getContext('2d');
+    if(mainChart) mainChart.destroy();
+    // Chart.js financial chart
+    mainChart = new Chart(ctx, {
+      type: 'candlestick',
+      data: { datasets: [{ label: selectedStock.name + ' (' + symbolFH + ')', data: candles }] },
+      options: {
+        plugins: { legend: { display: false } },
+        scales: {
+          x: { type: 'time', time: { unit: 'day' } },
+          y: { position: 'right' }
+        },
+        maintainAspectRatio: false,
+        responsive: true
+      }
+    });
+  }catch(err){
+    console.error('candles error', err);
+    if(mainChart){ mainChart.destroy(); mainChart = null; }
+    const ctx = document.getElementById('mainChart').getContext('2d');
+    ctx.clearRect(0,0,ctx.canvas.width, ctx.canvas.height);
+    ctx.font = "16px Arial"; ctx.fillStyle = "#bbb";
+    ctx.fillText("Chart load failed. Check Finnhub or network.", 10, 30);
+  }
+}
+
+/* ============ Finnhub helpers ============ */
+async function fetchQuote(symbolFH){
+  try{
+    const r = await fetch(`https://finnhub.io/api/v1/quote?symbol=${encodeURIComponent(symbolFH)}&token=${FINNHUB_KEY}`);
+    if(!r.ok) return null;
+    return await r.json();
+  }catch(e){ console.error(e); return null; }
+}
+async function loadFundamentals(symbolFH){
+  $('#companyInfo').textContent = 'Loading...';
+  try{
+    const pR = await fetch(`https://finnhub.io/api/v1/stock/profile2?symbol=${encodeURIComponent(symbolFH)}&token=${FINNHUB_KEY}`);
+    const p = await pR.json();
+    const mR = await fetch(`https://finnhub.io/api/v1/stock/metric?symbol=${encodeURIComponent(symbolFH)}&metric=all&token=${FINNHUB_KEY}`);
+    const m = await mR.json();
+    const html = `<div><strong>${p.name || symbolFH}</strong> <div class="small muted">${p.finnhubIndustry || ''}</div></div>
+      <div style="margin-top:8px">Market Cap: ${m.metric?.marketCapitalization ?? 'N/A'}</div>
+      <div>PE (ttm): ${m.metric?.peNormalizedAnnual ?? 'N/A'}</div>
+      <div>EPS: ${m.metric?.epsNormalizedAnnual ?? 'N/A'}</div>
+      <div style="margin-top:6px">${p.weburl ? `<a href="${p.weburl}" target="_blank">Company site</a>` : ''}</div>`;
+    $('#companyInfo').innerHTML = html;
+  }catch(e){ $('#companyInfo').textContent = 'Company info not available'; }
+}
+
+/* ============ Trading (buy/sell) ============ */
+$('#buyBtn').addEventListener('click', ()=>openTradeModal('buy'));
+$('#sellBtn').addEventListener('click', ()=>openTradeModal('sell'));
+$('#qty').value = 1;
+
+function openTradeModal(type){
+  if(!currentUser || currentUser.admin){ alert('Register and login as a student to trade'); return; }
+  if(!selectedStock){ alert('Select a stock'); return; }
+  const qty = Number($('#qty').value) || 1;
+  confirmTrade(type, qty);
+}
+
+async function confirmTrade(type, qty){
+  const q = await fetchQuote(selectedStock.symbolFH);
+  const price = q && q.c ? q.c : null;
+  if(!price){ $('#tradeMsg').textContent = 'Price unavailable'; return; }
+  const user = STATE.users[currentUser.email];
+  if(type === 'buy'){
+    const cost = price * qty;
+    if(user.balance < cost){ $('#tradeMsg').textContent='Insufficient balance'; return; }
+    user.balance -= cost;
+    user.holdings[selectedStock.symbolFH] = (user.holdings[selectedStock.symbolFH] || 0) + qty;
+    user.tx.unshift({type:'buy', symbol:selectedStock.symbolFH, qty, price, time:Date.now()});
+    saveState(STATE);
+    $('#tradeMsg').textContent = `Bought ${qty} @ ₹${price.toFixed(2)}`;
+  } else {
+    const owned = user.holdings[selectedStock.symbolFH] || 0;
+    if(owned < qty){ $('#tradeMsg').textContent = 'Not enough shares'; return; }
+    user.holdings[selectedStock.symbolFH] = owned - qty;
+    user.balance += price * qty;
+    user.tx.unshift({type:'sell', symbol:selectedStock.symbolFH, qty, price, time:Date.now()});
+    saveState(STATE);
+    $('#tradeMsg').textContent = `Sold ${qty} @ ₹${price.toFixed(2)}`;
+  }
+  renderPortfolio();
+  updateUserControls();
+  renderLeaderboard();
+  setTimeout(()=>$('#tradeMsg').textContent = '', 3000);
+}
+
+/* ============ Portfolio & transactions UI ============ */
+async function renderPortfolio(){
+  if(!currentUser || currentUser.admin) return;
+  const user = STATE.users[currentUser.email];
+  let html = '';
+  const holdings = user.holdings || {};
+  let totalValue = 0;
+  for(const sym of Object.keys(holdings)){
+    const qty = holdings[sym];
+    if(qty <= 0) continue;
+    const q = await fetchQuote(sym);
+    const price = q && q.c ? q.c : 0;
+    const val = price * qty;
+    totalValue += val;
+    const name = (STATE.stocks.find(s=>s.symbolFH===sym)||{}).name || sym;
+    html += `<div style="padding:6px 0"><strong>${name}</strong> (${sym}) — ${qty} shares • ₹${price.toFixed(2)} each → ₹${val.toFixed(2)}</div>`;
+  }
+  const cash = user.balance || 0;
+  const wealth = cash + totalValue;
+  $('#portfolioArea').innerHTML = html || '<div class="muted small">No holdings</div>';
+  $('#uiWealth').textContent = '₹' + formatNumber(wealth);
+  $('#uiName').textContent = currentUser.email;
+  const txHtml = (user.tx||[]).slice(0,10).map(t=>`<div class="small muted">${new Date(t.time).toLocaleString()} — ${t.type.toUpperCase()} ${t.qty} ${t.symbol} @ ₹${t.price.toFixed(2)}</div>`).join('');
+  $('#txArea').innerHTML = txHtml || '<div class="muted small">No transactions</div>';
+}
+
+/* compute wealth quick (without awaiting quotes) — estimates if no cache */
+function computeWealth(user){
+  let w = user.balance || 0;
+  for(const s in user.holdings){
+    const cache = priceCacheGet(s);
+    if(cache) w += cache * (user.holdings[s]||0);
+  }
+  return Math.round(w);
+}
+
+/* ============ Leaderboard ============ */
+async function renderLeaderboard(){
+  const users = STATE.users;
+  const entries = [];
+  for(const email in users){
+    const u = users[email];
+    let total = u.balance || 0;
+    for(const sym in u.holdings){
+      const qty = u.holdings[sym] || 0;
+      if(qty>0){
+        const q = await fetchQuote(sym);
+        const price = q && q.c ? q.c : priceCacheGet(sym) || 0;
+        total += price*qty;
+        priceCacheSet(sym, price);
+      }
+    }
+    entries.push({ email, total });
+  }
+  entries.sort((a,b)=>b.total - a.total);
+  const out = entries.slice(0,5).map((e,i)=>`<div>${i+1}. ${e.email} — ₹${formatNumber(Math.round(e.total))}</div>`).join('');
+  $('#leaderboard').innerHTML = out || '<div class="muted small">No users yet</div>';
+}
+
+/* ============ Admin ============ */
+function openAdmin(){
+  const cmd = prompt("Admin panel:\n1:view users\n2:reset user\n3:edit stock names\n4:export csv\nEnter option number");
+  if(!cmd) return;
+  if(cmd === '1'){
+    let txt = '';
+    for(const e in STATE.users){
+      const u = STATE.users[e];
+      txt += `${e} — Balance: ₹${u.balance} — Holdings: ${JSON.stringify(u.holdings)}\n`;
+    }
+    alert(txt || 'No users');
+  } else if(cmd === '2'){
+    const email = prompt('Enter user email to reset (complete reset):');
+    if(email && STATE.users[email]){
+      const confirmReset = confirm(`Reset ${email}? This will wipe holdings and balance to starting balance.`);
+      if(confirmReset){
+        STATE.users[email] = { password: STATE.users[email].password, balance: STATE.startBalance, holdings:{}, tx:[], created: Date.now() };
+        saveState(STATE);
+        alert('Reset done');
+      }
+    } else alert('User not found');
+  } else if(cmd === '3'){
+    const idx = prompt('Enter stock number to edit (1-'+STATE.stocks.length+'):\n' + STATE.stocks.map((s,i)=>`${i+1}. ${s.name} (${s.symbolFH})`).join('\n'));
+    const i = parseInt(idx) - 1;
+    if(i>=0 && i<STATE.stocks.length){
+      const newname = prompt('Enter new display name for ' + STATE.stocks[i].symbolFH, STATE.stocks[i].name);
+      if(newname){ STATE.stocks[i].name = newname; saveState(STATE); renderStockList(); alert('Saved'); }
+    }
+  } else if(cmd === '4'){
+    let csv = 'email,balance,holdings\n';
+    for(const e in STATE.users){
+      csv += `${e},${STATE.users[e].balance},"${JSON.stringify(STATE.users[e].holdings)}"\n`;
+    }
+    const blob = new Blob([csv], {type:'text/csv'});
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a'); a.href = url; a.download = 'users.csv'; a.click(); URL.revokeObjectURL(url);
+  } else alert('Unknown option');
+}
+
+/* save settings */
+function saveSettings(){
+  const v = Number($('#startingBalance').value) || DEFAULT_START_BALANCE;
+  STATE.startBalance = v;
+  saveState(STATE);
+  alert('Starting balance saved: ₹' + v);
+}
+
+/* ============ Utility: price cache (small) ============ */
+function priceCacheSet(sym, price){
+  const now = Date.now();
+  const cache = JSON.parse(localStorage.getItem('sm_pricecache')||'{}');
+  cache[sym] = { price, ts: now };
+  localStorage.setItem('sm_pricecache', JSON.stringify(cache));
+}
+function priceCacheGet(sym){
+  const cache = JSON.parse(localStorage.getItem('sm_pricecache')||'{}');
+  const entry = cache[sym];
+  if(!entry) return null;
+  if(Date.now() - entry.ts > 60_000) return null;
+  return entry.price;
+}
+
+/* ============ Auto refresh ============ */
+function startAutoRefresh(){
+  stopAutoRefresh();
+  autoRefreshInterval = setInterval(async ()=>{
+    for(const s of STATE.stocks){
+      const q = await fetchQuote(s.symbolFH);
+      if(q && q.c) priceCacheSet(s.symbolFH, q.c);
+    }
+    if(currentUser && !currentUser.admin) {
+      renderPortfolio();
+      renderLeaderboard();
+      updateUserControls();
+    }
+    $$('.stock-item').forEach(async el=>{
+      const sym = el.dataset.sym;
+      const q = await fetchQuote(sym);
+      const p = q && q.c ? '₹'+q.c.toFixed(2) : '—';
+      const priceEl = el.querySelector('[data-price]');
+      if(priceEl) priceEl.textContent = p;
+    });
+  }, 30_000);
+}
+function stopAutoRefresh(){ if(autoRefreshInterval) clearInterval(autoRefreshInterval); autoRefreshInterval=null; }
+
+/* ============ Transactions render ============ */
+function renderTx(){
+  if(!currentUser || currentUser.admin) return;
+  const txs = STATE.users[currentUser.email].tx || [];
+  $('#txArea').innerHTML = txs.slice(0,10).map(t=>`${new Date(t.time).toLocaleString()} — ${t.type.toUpperCase()} ${t.qty} ${t.symbol} @ ₹${t.price.toFixed(2)}`).join('<br>') || '<div class="muted small">No transactions</div>';
+}
+
+/* ============ small helpers ============ */
+function formatNumber(n){
+  return n.toLocaleString('en-IN', {maximumFractionDigits:0});
+}
+
+/* initial load: ensure admin placeholder in users (optional) */
+(function ensureState(){
+  if(!STATE.stocks || !STATE.stocks.length){ STATE.stocks = DEFAULT_STOCKS; saveState(STATE); }
+  if(!STATE.users) STATE.users = {};
+  if(!STATE.startBalance) STATE.startBalance = DEFAULT_START_BALANCE;
+  saveState(STATE);
+})();
+
+/* Expose for debugging if needed */
+window._STATE = STATE;
+window._saveState = ()=> saveState(STATE);
+
+</script>
+</body>
